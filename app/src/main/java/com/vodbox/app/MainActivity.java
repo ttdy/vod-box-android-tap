@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
-        webView.setVisibility(android.view.View.GONE);
+        webView.setVisibility(android.view.View.VISIBLE);
 
         SharedPreferences splashPrefs = getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE);
         boolean splashEnabled = splashPrefs.getBoolean("enabled", true);
@@ -580,11 +580,9 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         webReady = true;
+                        loadingView.setVisibility(View.GONE);
+                        webView.setVisibility(View.VISIBLE);
                         webView.loadUrl(NODE_URL);
-                        if (!splashActive) {
-                            loadingView.setVisibility(View.GONE);
-                            webView.setVisibility(View.VISIBLE);
-                        }
                     }
                 });
             }
@@ -651,6 +649,7 @@ public class MainActivity extends Activity {
             loadingView.setVisibility(View.GONE);
             webView.setVisibility(View.VISIBLE);
         } else {
+            webView.setVisibility(View.GONE);
             loadingView.setVisibility(View.VISIBLE);
         }
     }
