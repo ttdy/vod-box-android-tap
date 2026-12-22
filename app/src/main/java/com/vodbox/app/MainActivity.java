@@ -10,6 +10,8 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -30,6 +32,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -50,6 +53,10 @@ public class MainActivity extends Activity {
 
     private static final String NODE_URL = "http://127.0.0.1:3000/";
     private static final String UPDATE_JSON_URL = "https://ttdy.github.io/update-tap.json";
+    private static final String SPLASH_CONFIG_URL = "https://ttdy.github.io/abc.json";
+    private static final String SPLASH_CONFIG_URL_ALT = "https://tvgg.de5.net/abc.json";
+    private static final String SPLASH_PREFS = "VODBOX_SPLASH_PREFS";
+    private static final long SPLASH_DURATION_MS = 3000L;
 
     static {
         System.loadLibrary("native-lib");
@@ -60,6 +67,9 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private FrameLayout loadingView;
+    private ImageView splashView;
+    private boolean splashActive = false;
+    private boolean webReady = false;
     private int loadRetry = 0;
     private static boolean clearedProSession = false;
     // 页面内全屏状态（由网页通过 JS 桥控制），用于返回键退出全屏
@@ -86,7 +96,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        FrameLayout root = new FrameLayout(this);
+        final FrameLayout root = new FrameLayout(this);
 
         webView = new WebView(this);
         loadingView = new FrameLayout(this);
@@ -110,8 +120,30 @@ public class MainActivity extends Activity {
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        splashView = new ImageView(this);
+        splashView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        splashView.setBackgroundColor(Color.BLACK);
+        splashView.setVisibility(View.GONE);
+        root.addView(splashView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         setContentView(root);
         webView.setVisibility(android.view.View.GONE);
+
+        SharedPreferences splashPrefs = getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE);
+        boolean splashEnabled = splashPrefs.getBoolean("enabled", true);
+        if (splashEnabled) {
+            loadSplashBitmap();
+            splashActive = true;
+            splashView.setVisibility(View.VISIBLE);
+            root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    hideSplash();
+                }
+            }, SPLASH_DURATION_MS);
+        }
+        refreshSplashConfig();
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
@@ -547,9 +579,12 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        loadingView.setVisibility(android.view.View.GONE);
-                        webView.setVisibility(android.view.View.VISIBLE);
+                        webReady = true;
                         webView.loadUrl(NODE_URL);
+                        if (!splashActive) {
+                            loadingView.setVisibility(View.GONE);
+                            webView.setVisibility(View.VISIBLE);
+                        }
                     }
                 });
             }
@@ -567,6 +602,146 @@ public class MainActivity extends Activity {
             return false;
         } finally {
             try { s.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    // ==================== 启动图（3 秒，后台并行拉取远程配置与图片） ====================
+
+    private void loadSplashBitmap() {
+        Bitmap bmp = loadCachedSplashBitmap();
+        if (bmp == null) {
+            InputStream in = null;
+            try {
+                in = getAssets().open("splash_builtin.png");
+                bmp = BitmapFactory.decodeStream(in);
+            } catch (Exception ignored) {
+            } finally {
+                if (in != null) { try { in.close(); } catch (IOException ignored) {} }
+            }
+        }
+        if (bmp != null && splashView != null) splashView.setImageBitmap(bmp);
+    }
+
+    private Bitmap loadCachedSplashBitmap() {
+        try {
+            File cache = new File(getFilesDir(), "splash_cache.img");
+            if (cache.exists() && cache.length() > 0) {
+                return BitmapFactory.decodeFile(cache.getAbsolutePath());
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void showCachedSplash() {
+        final Bitmap bmp = loadCachedSplashBitmap();
+        if (bmp == null) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (splashActive && splashView != null) splashView.setImageBitmap(bmp);
+            }
+        });
+    }
+
+    private void hideSplash() {
+        if (!splashActive) return;
+        splashActive = false;
+        if (splashView != null) splashView.setVisibility(View.GONE);
+        if (webReady) {
+            loadingView.setVisibility(View.GONE);
+            webView.setVisibility(View.VISIBLE);
+        } else {
+            loadingView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void refreshSplashConfig() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                JSONObject cfg = fetchJson(SPLASH_CONFIG_URL);
+                if (cfg == null) cfg = fetchJson(SPLASH_CONFIG_URL_ALT);
+                if (cfg == null) return;
+                JSONObject sp = cfg.optJSONObject("splash");
+                if (sp == null) return;
+                final boolean enabled = sp.optBoolean("enabled", true);
+                String url = sp.optString("url", "").trim();
+                SharedPreferences prefs = getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("enabled", enabled).apply();
+                if (enabled && !url.isEmpty()) {
+                    String oldUrl = prefs.getString("img_url", "");
+                    File cache = new File(getFilesDir(), "splash_cache.img");
+                    if (!url.equals(oldUrl) || !cache.exists()) {
+                        if (downloadSplashImage(url, cache)) {
+                            prefs.edit().putString("img_url", url).apply();
+                            showCachedSplash();
+                        }
+                    }
+                }
+                if (!enabled) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            hideSplash();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private JSONObject fetchJson(String urlStr) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            c.setInstanceFollowRedirects(true);
+            if (c.getResponseCode() != 200) return null;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
+            in.close();
+            return new JSONObject(bo.toString("UTF-8"));
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private boolean downloadSplashImage(String urlStr, File dest) {
+        File tmp = new File(dest.getParentFile(), "splash_cache.tmp");
+        HttpURLConnection c = null;
+        InputStream in = null;
+        OutputStream out = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            if (c.getResponseCode() != 200) return false;
+            in = c.getInputStream();
+            out = new FileOutputStream(tmp);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            out.flush();
+            out.close();
+            out = null;
+            in.close();
+            in = null;
+            if (BitmapFactory.decodeFile(tmp.getAbsolutePath()) == null) return false;
+            if (dest.exists()) dest.delete();
+            return tmp.renameTo(dest);
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (out != null) { try { out.close(); } catch (IOException ignored) {} }
+            if (in != null) { try { in.close(); } catch (IOException ignored) {} }
+            if (c != null) c.disconnect();
         }
     }
 
