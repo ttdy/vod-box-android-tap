@@ -96,15 +96,14 @@ const REMOTE_CONFIG_URLS = _cfg.remoteConfigUrls;
 const RELAY_BASES = [
   'https://tvgg.de5.net/api/relay',
   'https://vod-box.pages.dev/api/relay',
-  'https://tvdd.us.ci/api/relay',
-  'https://ttys.cn.mt/api/relay',
+  'https://ttysvip.cv/api/relay',
 ];
 const RELAY_TOKEN = 'vb-relay-7c41f0a9';
 const RELAY_TIMEOUT = 6000;
 const RELAY_PROBE_TTL = 10 * 60 * 1000;   // 测速结果缓存 10 分钟
 const PHP_HOSTS = [
-  'https://tttv.66ghz.com',
   'https://tttv.10001mb.com',
+  'https://tttv.66ghz.com',
 ];
 const PHP_COOKIE_TTL = 5 * 60 * 60 * 1000;
 const _phpCookies = Object.create(null);
