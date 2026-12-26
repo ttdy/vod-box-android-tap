@@ -20,6 +20,24 @@ const DEFAULT_SOURCES = {
       { id: '1', name: '电影' }, { id: '2', name: '电视剧' },
       { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
     ],
+},
+  hongniu: {
+    name: '红牛资源',
+    api: 'https://www.hongniuzy2.com/api.php/provide/vod/',
+    format: 'json',
+    cats: [
+      { id: '1', name: '电影' }, { id: '2', name: '电视剧' },
+      { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
+    ],
+  },
+  feifan: {
+    name: '非凡资源',
+    api: 'https://cj.ffzyapi.com/api.php/provide/vod/',
+    format: 'json',
+    cats: [
+      { id: '1', name: '电影' }, { id: '2', name: '电视剧' },
+      { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
+    ],
   },
 };
 
@@ -372,24 +390,57 @@ function startRemoteConfigRefresh() {
 
 // ---------- 高级模式采集源（/aaa 路径，如意接口）----------
 const DEFAULT_SOURCES_PRO = {
-  ruyi: {
-    name: '如意资源',
-    api: 'https://cj.rycjapi.com/api.php/provide/vod/',
-    format: 'json',
-    cats: [
-      { id: '1', name: '电影' }, { id: '2', name: '电视剧' },
-      { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
-    ],
-  },
-  liangzi: {
-    name: '量子资源',
-    api: 'http://cj.lziapi.com/api.php/provide/vod/',
-    format: 'json',
-    cats: [
-      { id: '1', name: '电影' }, { id: '2', name: '电视剧' },
-      { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
-    ],
-  },
+    "fqzy": {
+      "name": "fqzy资源",
+      "api": "https://fqzy.me/api.php/provide/vod/",
+      "format": "json",
+      "cats": [
+        {
+          "id": "10",
+          "name": "黑料网曝"
+        },
+        {
+          "id": "8",
+          "name": "乱伦毁三观"
+        },
+        {
+          "id": "7",
+          "name": "国产大制作"
+        },
+        {
+          "id": "27",
+          "name": "无码流出"
+        },
+        {
+          "id": "9",
+          "name": "主播女网红"
+        },
+        {
+          "id": "20",
+          "name": "欧美精品"
+        },
+        {
+          "id": "36",
+          "name": "重口猎奇"
+        },
+        {
+          "id": "37",
+          "name": "东京热"
+        },
+        {
+          "id": "21",
+          "name": "学生妹"
+        },
+        {
+          "id": "32",
+          "name": "韩国直播"
+        },
+        {
+          "id": "39",
+          "name": "AI短剧"
+        }
+      ]
+    },
 };
 let SOURCES_PRO = Object.assign({}, DEFAULT_SOURCES_PRO, _cfg.sourcesPro);
 
