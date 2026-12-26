@@ -1,8 +1,7 @@
 {
   "remoteConfigUrl": [
     "https://ttys.pvf.cc/abc.json",
-    "https://ttdy.github.io/abc.json",
-    "https://tvgg.de5.net/abc.json"
+    "https://ttdy.github.io/abc.json"
   ],
   "feifan": {
     "name": "非凡资源",
