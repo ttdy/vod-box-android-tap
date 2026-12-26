@@ -21,12 +21,6 @@ const DEFAULT_SOURCES = {
       { id: '3', name: '综艺' }, { id: '4', name: '动漫' },
     ],
   },
-  tiankong: {
-    name: '天空资源',
-    api: 'https://api.1080zyku.com/api.php/provide/vod/',
-    format: 'rss',
-    cats: [],
-  },
 };
 
 // ---------- 配置解析 ----------
