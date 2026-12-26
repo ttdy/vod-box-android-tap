@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
     private static final String NODE_URL = "http://127.0.0.1:3000/";
     private static final String UPDATE_JSON_URL = "https://ttdy.github.io/update-tap.json";
     private static final String SPLASH_CONFIG_URL = "https://ttys.pvf.cc/abc.json";
-    private static final String SPLASH_CONFIG_URL_ALT = "https://tvgg.de5.net/abc.json";
+    private static final String SPLASH_CONFIG_URL_ALT = "https://ttdy.github.io/abc.json";
     private static final String SPLASH_PREFS = "VODBOX_SPLASH_PREFS";
     private static final long SPLASH_DURATION_MS = 3000L;
 
