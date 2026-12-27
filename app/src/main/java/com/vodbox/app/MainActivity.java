@@ -48,15 +48,26 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 public class MainActivity extends Activity {
 
     private static final String NODE_URL = "http://127.0.0.1:3000/";
     private static final String UPDATE_JSON_URL = "https://ttdy.github.io/update-tap.json";
-    private static final String SPLASH_CONFIG_URL = "https://ttys.pvf.cc/abc.json";
-    private static final String SPLASH_CONFIG_URL_ALT = "https://ttdy.github.io/abc.json";
+    // 按顺序尝试；某个地址返回的是纯采集源配置（没有 splash）时继续尝试下一个。
+    private static final String[] SPLASH_CONFIG_URLS = new String[]{
+            "https://ttys.pvf.cc/abc.json",
+            "https://ttdy.github.io/abc.json",
+            "https://tvgg.de5.net/abc.json"
+    };
     private static final String SPLASH_PREFS = "VODBOX_SPLASH_PREFS";
+    private static final String SPLASH_CACHE_FILE = "splash_cache.img";
+    private static final String SPLASH_TEMP_FILE = "splash_cache.tmp";
     private static final long SPLASH_DURATION_MS = 3000L;
+    private static final int MAX_SPLASH_CONFIG_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_SPLASH_IMAGE_BYTES = 32 * 1024 * 1024;
 
     static {
         System.loadLibrary("native-lib");
@@ -622,12 +633,31 @@ public class MainActivity extends Activity {
 
     private Bitmap loadCachedSplashBitmap() {
         try {
-            File cache = new File(getFilesDir(), "splash_cache.img");
-            if (cache.exists() && cache.length() > 0) {
+            File cache = new File(getFilesDir(), SPLASH_CACHE_FILE);
+            if (cache.isFile() && cache.length() > 0) {
                 return BitmapFactory.decodeFile(cache.getAbsolutePath());
             }
         } catch (Exception ignored) {}
+        catch (OutOfMemoryError ignored) {
+            // 远程图片异常大时不能拖垮启动流程，回退到 APK 内置图。
+        }
         return null;
+    }
+
+    // 完整解码一次再立即回收，确认图片没有截断或损坏；校验不通过不能覆盖旧缓存。
+    private boolean isDecodableSplashFile(File file) {
+        if (file == null || !file.isFile() || file.length() == 0) return false;
+        Bitmap probe = null;
+        try {
+            probe = BitmapFactory.decodeFile(file.getAbsolutePath());
+            return probe != null && probe.getWidth() > 0 && probe.getHeight() > 0;
+        } catch (Exception ignored) {
+            return false;
+        } catch (OutOfMemoryError ignored) {
+            return false;
+        } finally {
+            if (probe != null) probe.recycle();
+        }
     }
 
     private void showCachedSplash() {
@@ -658,89 +688,125 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                JSONObject cfg = fetchJson(SPLASH_CONFIG_URL);
-                if (cfg == null) cfg = fetchJson(SPLASH_CONFIG_URL_ALT);
-                if (cfg == null) return;
-                JSONObject sp = cfg.optJSONObject("splash");
-                if (sp == null) return;
-                final boolean enabled = sp.optBoolean("enabled", true);
-                String url = sp.optString("url", "").trim();
-                SharedPreferences prefs = getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE);
-                prefs.edit().putBoolean("enabled", enabled).apply();
-                if (enabled && !url.isEmpty()) {
-                    String oldUrl = prefs.getString("img_url", "");
-                    File cache = new File(getFilesDir(), "splash_cache.img");
-                    if (!url.equals(oldUrl) || !cache.exists()) {
-                        if (downloadSplashImage(url, cache)) {
-                            prefs.edit().putString("img_url", url).apply();
-                            showCachedSplash();
-                        }
-                    }
-                }
-                if (!enabled) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            hideSplash();
-                        }
-                    });
+                for (String configUrl : SPLASH_CONFIG_URLS) {
+                    JSONObject cfg = fetchJson(configUrl);
+                    JSONObject sp = cfg == null ? null : cfg.optJSONObject("splash");
+                    // 远程 abc.json 同时也是采集源配置，部分节点没有启动图字段，
+                    // 不能因为第一个地址解析成功就停止，否则永远不会尝试备用地址。
+                    if (sp == null) continue;
+                    applySplashConfig(sp);
+                    return;
                 }
             }
         }).start();
     }
 
+    private void applySplashConfig(JSONObject sp) {
+        final boolean enabled = sp.optBoolean("enabled", true);
+        String url = sp.optString("url", "").trim();
+        SharedPreferences prefs = getSharedPreferences(SPLASH_PREFS, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("enabled", enabled).apply();
+        if (!enabled) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    hideSplash();
+                }
+            });
+            return;
+        }
+        if (url.isEmpty()) return;
+        File cache = new File(getFilesDir(), SPLASH_CACHE_FILE);
+        String oldUrl = prefs.getString("img_url", "");
+        // 缓存文件存在不代表可用：空文件、截断或损坏时必须重新下载。
+        if (url.equals(oldUrl) && isDecodableSplashFile(cache)) return;
+        if (downloadSplashImage(url, cache)) {
+            prefs.edit().putString("img_url", url).apply();
+            showCachedSplash();
+        }
+    }
+
     private JSONObject fetchJson(String urlStr) {
         HttpURLConnection c = null;
+        InputStream in = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
-            c.setConnectTimeout(4000);
-            c.setReadTimeout(4000);
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
             c.setInstanceFollowRedirects(true);
-            if (c.getResponseCode() != 200) return null;
-            InputStream in = c.getInputStream();
+            c.setUseCaches(false);
+            c.setRequestProperty("Accept", "application/json,text/plain,*/*");
+            if (c.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+            in = c.getInputStream();
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
-            while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
-            in.close();
-            return new JSONObject(bo.toString("UTF-8"));
+            while ((n = in.read(buf)) != -1) {
+                bo.write(buf, 0, n);
+                if (bo.size() > MAX_SPLASH_CONFIG_BYTES) return null;
+            }
+            // 兼容 UTF-8 BOM 与对象/数组末尾多余逗号（远程 JSON 实际出现过）。
+            return SplashConfigParser.parseObject(bo.toString("UTF-8"));
         } catch (Exception e) {
             return null;
         } finally {
+            if (in != null) { try { in.close(); } catch (IOException ignored) {} }
             if (c != null) c.disconnect();
         }
     }
 
     private boolean downloadSplashImage(String urlStr, File dest) {
-        File tmp = new File(dest.getParentFile(), "splash_cache.tmp");
+        File tmp = new File(dest.getParentFile(), SPLASH_TEMP_FILE);
         HttpURLConnection c = null;
         InputStream in = null;
         OutputStream out = null;
+        boolean installed = false;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(15000);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(20000);
             c.setInstanceFollowRedirects(true);
-            if (c.getResponseCode() != 200) return false;
+            c.setUseCaches(false);
+            c.setRequestProperty("Accept", "image/*,*/*;q=0.8");
+            c.setRequestProperty("Accept-Encoding", "identity");
+            if (c.getResponseCode() != HttpURLConnection.HTTP_OK) return false;
+            long expectedLength = c.getContentLengthLong();
+            if (expectedLength > MAX_SPLASH_IMAGE_BYTES) return false;
             in = c.getInputStream();
             out = new FileOutputStream(tmp);
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            long total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_SPLASH_IMAGE_BYTES) return false;
+                out.write(buf, 0, n);
+            }
+            // 服务器声明了长度时再核对一次，连接中途断开导致的截断文件直接作废。
+            if (expectedLength > 0 && total != expectedLength) return false;
             out.flush();
             out.close();
             out = null;
             in.close();
             in = null;
-            if (BitmapFactory.decodeFile(tmp.getAbsolutePath()) == null) return false;
-            if (dest.exists()) dest.delete();
-            return tmp.renameTo(dest);
+            // 必须先确认下载完整且能被系统解码，再原子替换旧缓存；
+            // 下载失败/截断时保留上一张可用图片，而不是删除 dest。
+            if (!isDecodableSplashFile(tmp)) return false;
+            try {
+                Files.move(tmp.toPath(), dest.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            installed = true;
+            return true;
         } catch (Exception e) {
             return false;
         } finally {
             if (out != null) { try { out.close(); } catch (IOException ignored) {} }
             if (in != null) { try { in.close(); } catch (IOException ignored) {} }
             if (c != null) c.disconnect();
+            if (!installed && tmp.exists()) tmp.delete();
         }
     }
 
